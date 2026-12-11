@@ -1,0 +1,10 @@
+{
+  "development": {
+    "username": "root",
+    "password": "Surya#3801",
+    "database": "virallens_docs",
+    "host": "127.0.0.1",
+    "port": 3306,
+    "dialect": "mysql"
+  }
+}
