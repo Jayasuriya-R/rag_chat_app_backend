@@ -12,6 +12,12 @@ export class DocumentRepository extends CrudRepository<Document> {
     });
   }
 
+  /** Highest version number ever used for this file, active or not. */
+  async findMaxVersion(userId: number, docKey: string): Promise<number> {
+    const max = await this.model.max<number, Document>('version', { where: { userId, docKey } });
+    return Number.isFinite(max) ? Number(max) : 0;
+  }
+
   async findAllByUser(userId: number): Promise<Document[]> {
     return this.model.findAll({
       where: { userId },

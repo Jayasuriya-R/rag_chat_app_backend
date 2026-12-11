@@ -1,14 +1,17 @@
-import fs from 'fs/promises';
 import { DocumentRepository } from '../repositories/document.repository';
 import { extractPdfPages } from './pdf.service';
 import { chunkPages } from './chunk.service';
-import { embedText } from './embedding.service';
+import { embedTexts } from './embedding.service';
 import {
   deleteVectorsByDocument,
   upsertDocumentVectors,
   VectorPointInput,
 } from './vector.service';
 import { AppError } from '../utils/app-error';
+import { hasPdfSignature, safeUnlink } from '../utils/file';
+import { childLogger } from '../config/logger';
+
+const log = childLogger('DocumentService');
 
 export class DocumentService {
   private docRepo = new DocumentRepository();
@@ -19,33 +22,38 @@ export class DocumentService {
     replaceExisting?: boolean;
   }) {
     const { userId, file, replaceExisting = true } = params;
-    const docKey = file.originalname.trim().toLowerCase();
+    const docKey = file.originalname.trim().toLowerCase().slice(0, 255);
+    const startedAt = Date.now();
 
-    let nextVersion = 1;
-    if (replaceExisting) {
-      const existingDocs = await this.docRepo.findActiveByUserAndKey(userId, docKey);
-      if (existingDocs.length > 0) {
-        nextVersion = Math.max(...existingDocs.map((d) => d.version)) + 1;
-        for (const oldDoc of existingDocs) {
-          await oldDoc.update({ isActive: false });
-          await deleteVectorsByDocument(userId, oldDoc.id);
-        }
-      }
-    }
-
-    const doc = await this.docRepo.create({
-      userId,
-      docKey,
-      fileName: file.originalname,
-      storagePath: file.path,
-      fileSizeBytes: file.size,
-      version: nextVersion,
-      isActive: true,
-      status: 'PROCESSING',
-      chunkCount: 0,
-    });
+    let doc: Awaited<ReturnType<DocumentRepository['create']>> | null = null;
 
     try {
+      if (!(await hasPdfSignature(file.path))) {
+        throw new AppError('The uploaded file is not a valid PDF', 400);
+      }
+
+      const nextVersion = (await this.docRepo.findMaxVersion(userId, docKey)) + 1;
+
+      doc = await this.docRepo.create({
+        userId,
+        docKey,
+        fileName: file.originalname.slice(0, 255),
+        storagePath: file.path,
+        fileSizeBytes: file.size,
+        version: nextVersion,
+        isActive: false, // only flipped on once indexing fully succeeds
+        status: 'PROCESSING',
+        chunkCount: 0,
+      });
+
+      log.info('Ingestion started', {
+        userId,
+        documentId: doc.id,
+        fileName: doc.fileName,
+        version: doc.version,
+        sizeBytes: file.size,
+      });
+
       const parsed = await extractPdfPages(file.path);
       const chunks = chunkPages(parsed.pages);
 
@@ -56,37 +64,79 @@ export class DocumentService {
         );
       }
 
-      const vectorItems: VectorPointInput[] = [];
-      for (const chunk of chunks) {
-        const vector = await embedText(chunk.text);
-        vectorItems.push({
-          vector,
-          userId,
-          documentId: doc.id,
-          fileName: doc.fileName,
-          version: doc.version,
-          page: chunk.page,
-          chunkIndex: chunk.chunkIndex,
-          isActive: true,
-          text: chunk.text,
-        });
-      }
+      const vectors = await embedTexts(chunks.map((c) => c.text));
+      const vectorItems: VectorPointInput[] = chunks.map((chunk, i) => ({
+        vector: vectors[i],
+        userId,
+        documentId: doc!.id,
+        fileName: doc!.fileName,
+        version: doc!.version,
+        page: chunk.page,
+        chunkIndex: chunk.chunkIndex,
+        isActive: true,
+        text: chunk.text,
+      }));
 
       await upsertDocumentVectors(vectorItems);
 
+      // Only after the new version is fully indexed do we retire the old ones,
+      // so a failed upload never leaves the user without a searchable document.
+      if (replaceExisting) {
+        const previous = (await this.docRepo.findActiveByUserAndKey(userId, docKey)).filter(
+          (d) => d.id !== doc!.id
+        );
+        for (const oldDoc of previous) {
+          await oldDoc.update({ isActive: false });
+          await deleteVectorsByDocument(userId, oldDoc.id);
+          log.info('Previous version retired', { userId, documentId: oldDoc.id, version: oldDoc.version });
+        }
+      }
+
       await doc.update({
         status: 'READY',
+        isActive: true,
         pageCount: parsed.pageCount,
         chunkCount: vectorItems.length,
+        errorMessage: null,
+      });
+
+      log.info('Ingestion finished', {
+        userId,
+        documentId: doc.id,
+        pages: parsed.pageCount,
+        chunks: vectorItems.length,
+        durationMs: Date.now() - startedAt,
       });
 
       return doc;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Document ingestion failed';
-      await doc.update({
-        status: 'FAILED',
-        errorMessage: message,
+      log.error('Ingestion failed', {
+        userId,
+        documentId: doc?.id,
+        fileName: file.originalname,
+        error: message,
+        stack: error instanceof Error ? error.stack : undefined,
       });
+
+      if (doc) {
+        // Remove any partially written vectors, then record the failure.
+        await deleteVectorsByDocument(userId, doc.id).catch((e) =>
+          log.warn('Vector cleanup after failure did not complete', {
+            documentId: doc!.id,
+            error: e instanceof Error ? e.message : String(e),
+          })
+        );
+        await doc
+          .update({ status: 'FAILED', isActive: false, errorMessage: message.slice(0, 1000) })
+          .catch((e) =>
+            log.error('Could not mark document as FAILED', {
+              documentId: doc!.id,
+              error: e instanceof Error ? e.message : String(e),
+            })
+          );
+      }
+      await safeUnlink(file.path);
       throw error;
     }
   }
@@ -102,13 +152,9 @@ export class DocumentService {
     }
 
     await deleteVectorsByDocument(userId, doc.id);
-
-    try {
-      await fs.unlink(doc.storagePath);
-    } catch {
-      // File may already be missing on disk; continue cleanup
-    }
-
+    await safeUnlink(doc.storagePath);
     await doc.destroy();
+
+    log.info('Document deleted', { userId, documentId });
   }
 }

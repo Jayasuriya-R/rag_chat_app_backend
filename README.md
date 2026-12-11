@@ -13,10 +13,20 @@
    - Queries Qdrant with mandatory `userId` and `isActive: true` payload filters.
    - Applies a cosine similarity floor (`0.35`) so the assistant declines to guess when evidence is missing, and returns structured citations (`fileName`, `version`, `page`, `excerpt`, `score`).
 
-## Quick Start (One Command)
+## Quick Start (Docker)
 ```bash
 cp .env.example .env
-# Add your GEMINI_API_KEY to .env
-docker compose up --build
+# Fill in JWT_SECRET (32+ chars), DB_PASSWORD, DB_ROOT_PASSWORD, GEMINI_API_KEY
+docker compose up --build -d
 ```
-The API will be live at `http://localhost:5000`.
+The API is served at `http://localhost:5000/api/v1`.
+
+## Operations
+- **Logging**: structured JSON logs on stdout (Winston), one `request completed` line per request with a `requestId`
+  (also returned as the `X-Request-Id` header and in every error body). Sensitive fields (passwords, tokens, API keys)
+  are redacted. Control with `LOG_LEVEL`; set `LOG_TO_FILE=true` to also write rotating files under `logs/`.
+- **Health**: `GET /api/v1/health` (liveness) and `GET /api/v1/ready` (checks MySQL + Qdrant; returns 503 if either is down).
+- **Graceful shutdown**: SIGTERM/SIGINT stops accepting requests, drains in-flight ones, then closes the DB pool.
+- **Rate limits**: global, plus stricter limits on login/register, chat and upload.
+- **Schema**: `DB_AUTO_SYNC=true` creates tables on boot. For real production set it to `false` and manage the schema with migrations.
+- **Behind a proxy**: set `TRUST_PROXY=1` so rate limiting and logs see the real client IP.

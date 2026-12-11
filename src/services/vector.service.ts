@@ -14,6 +14,8 @@ export interface VectorPointInput {
   text: string;
 }
 
+const UPSERT_BATCH = 100;
+
 export async function upsertDocumentVectors(items: VectorPointInput[]): Promise<void> {
   if (items.length === 0) return;
 
@@ -32,10 +34,12 @@ export async function upsertDocumentVectors(items: VectorPointInput[]): Promise<
     },
   }));
 
-  await qdrantClient.upsert(env.qdrant.collection, {
-    wait: true,
-    points,
-  });
+  for (let i = 0; i < points.length; i += UPSERT_BATCH) {
+    await qdrantClient.upsert(env.qdrant.collection, {
+      wait: true,
+      points: points.slice(i, i + UPSERT_BATCH),
+    });
+  }
 }
 
 export async function deleteVectorsByDocument(
@@ -61,6 +65,7 @@ export async function searchUserVectors(params: {
 }) {
   const { userId, queryVector, documentId, limit = 6 } = params;
 
+  // userId is mandatory in every search: this is the tenant-isolation boundary.
   const must: Array<Record<string, unknown>> = [
     { key: 'userId', match: { value: userId } },
     { key: 'isActive', match: { value: true } },
@@ -79,4 +84,3 @@ export async function searchUserVectors(params: {
 
   return result.points ?? [];
 }
-

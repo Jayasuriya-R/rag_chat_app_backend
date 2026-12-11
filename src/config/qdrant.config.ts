@@ -1,9 +1,11 @@
 import { QdrantClient } from '@qdrant/js-client-rest';
 import { env } from './env.config';
+import { logger } from './logger';
 
 export const qdrantClient = new QdrantClient({
   url: env.qdrant.url,
   apiKey: env.qdrant.apiKey,
+  timeout: 30000,
 });
 
 export async function initQdrantCollection(vectorSize = 768): Promise<void> {
@@ -17,8 +19,10 @@ export async function initQdrantCollection(vectorSize = 768): Promise<void> {
         distance: 'Cosine',
       },
     });
+    logger.info('Qdrant collection created', { collection: env.qdrant.collection, vectorSize });
   }
 
+  // Payload indexes are idempotent; they keep tenant-filtered searches fast.
   await qdrantClient.createPayloadIndex(env.qdrant.collection, {
     field_name: 'userId',
     field_schema: 'integer',
