@@ -35,6 +35,10 @@ async function bootstrap(): Promise<void> {
     process.exit(1);
   }
 
+  if (env.isProduction && !env.cookie.secure) {
+    logger.warn('COOKIE_SECURE is false: the session cookie can be sent over plain HTTP. Only acceptable for local testing.');
+  }
+
   await withRetry('MySQL', () => sequelize.authenticate());
   if (env.db.autoSync) {
     await sequelize.sync({ alter: false });

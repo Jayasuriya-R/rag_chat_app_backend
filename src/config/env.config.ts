@@ -50,6 +50,15 @@ export const env = {
     .filter(Boolean),
   // Number of reverse proxies in front of the app (nginx, ALB, Cloudflare...). Needed for correct client IPs.
   trustProxy: toInt(process.env.TRUST_PROXY, isProduction ? 1 : 0),
+  cookie: {
+    // Session cookie. "lax" works when the UI and API share a registrable domain (app.x.com + api.x.com, or localhost ports).
+    // Use "none" only when they are on different sites; it requires HTTPS.
+    sameSite: (['lax', 'strict', 'none'].includes((process.env.COOKIE_SAMESITE || '').toLowerCase())
+      ? (process.env.COOKIE_SAMESITE || '').toLowerCase()
+      : 'lax') as 'lax' | 'strict' | 'none',
+    secure: toBool(process.env.COOKIE_SECURE, isProduction),
+    domain: process.env.COOKIE_DOMAIN || undefined,
+  },
   log: {
     level: process.env.LOG_LEVEL || (isProduction ? 'info' : 'debug'),
     toFile: toBool(process.env.LOG_TO_FILE, false),
@@ -81,6 +90,10 @@ export function validateEnv(): string[] {
     if (env.corsOrigins.includes('*')) {
       problems.push('CORS_ORIGIN must not be "*" because credentials are enabled');
     }
+  }
+
+  if (env.cookie.sameSite === 'none' && !env.cookie.secure) {
+    problems.push('COOKIE_SAMESITE=none requires COOKIE_SECURE=true');
   }
 
   return problems;
