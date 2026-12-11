@@ -45,7 +45,7 @@ export const env = {
     requestTimeoutMs: toInt(process.env.GEMINI_TIMEOUT_MS, 45000),
   },
   // Comma-separated list of allowed origins, e.g. "https://app.example.com,https://admin.example.com"
-  corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:3000')
+  corsOrigins: (process.env.CORS_ORIGIN || 'https://ragchatappfrontend.vercel.app/')
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean),
