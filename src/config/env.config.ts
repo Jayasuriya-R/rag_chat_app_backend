@@ -31,6 +31,7 @@ export const env = {
     // Set DB_AUTO_SYNC=false once you manage the schema with migrations.
     autoSync: toBool(process.env.DB_AUTO_SYNC, true),
     logSql: toBool(process.env.LOG_SQL, false),
+    ssl: toBool(process.env.DB_SSL, false),
   },
   qdrant: {
     url: process.env.QDRANT_URL || 'http://localhost:6333',

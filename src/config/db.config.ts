@@ -2,6 +2,8 @@ import { Sequelize } from 'sequelize';
 import { env } from './env.config';
 import { logger } from './logger';
 
+const sslEnabled = Boolean(env.db.ssl);
+
 export const sequelize = new Sequelize(env.db.name, env.db.user, env.db.password, {
   host: env.db.host,
   port: env.db.port,
@@ -11,6 +13,14 @@ export const sequelize = new Sequelize(env.db.name, env.db.user, env.db.password
   dialectOptions: {
     allowPublicKeyRetrieval: true,
     connectTimeout: 15000,
+    ...(sslEnabled
+      ? {
+          ssl: {
+            minVersion: 'TLSv1.2',
+            rejectUnauthorized: true,
+          },
+        }
+      : {}),
   },
   pool: {
     max: env.db.poolMax,
